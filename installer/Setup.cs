@@ -194,6 +194,31 @@ namespace KomorebiTraySetup
             catch { }   // a stale keybind does nothing; not worth failing the install over
         }
 
+        // Claude desktop draws its window as a layered window (WS_EX_LAYERED), which komorebi skips unless
+        // the exe is listed under layered_applications. Added once to an existing komorebi.json; a config
+        // that already has its own layered_applications list is left alone.
+        public static void AllowLayeredClaude(string json)
+        {
+            try
+            {
+                if (!File.Exists(json)) return;
+                string s = File.ReadAllText(json);
+                if (s.IndexOf("\"layered_applications\"", StringComparison.Ordinal) >= 0) return;
+                int brace = s.IndexOf('{');
+                if (brace < 0 || s.IndexOf('"', brace) < 0) return;
+                string nl = s.Contains("\r\n") ? "\r\n" : "\n";
+                string entry = nl + "  \"layered_applications\": [" + nl
+                             + "    {" + nl
+                             + "      \"kind\": \"Exe\"," + nl
+                             + "      \"id\": \"claude.exe\"," + nl
+                             + "      \"matching_strategy\": \"Equals\"" + nl
+                             + "    }" + nl
+                             + "  ],";
+                File.WriteAllText(json, s.Insert(brace + 1, entry), new System.Text.UTF8Encoding(false));
+            }
+            catch { }   // Claude just stays untiled; not worth failing the install over
+        }
+
         public static void WriteResource(string name, string path)
         {
             using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
@@ -260,6 +285,8 @@ namespace KomorebiTraySetup
             }
             // An update keeps the user's own keybinds, minus the Alt+Shift+B batteries key of 1.4.0 - 1.5.1
             Sys.RemoveBinding(t.Whkdrc, "komorebi-tray.exe --batteries");
+            // ... and lets komorebi tile Claude desktop's layered window
+            Sys.AllowLayeredClaude(Path.Combine(t.ConfigDir, "komorebi.json"));
 
             report("Adding shortcuts…", 0.65);
             Directory.CreateDirectory(t.Programs);
