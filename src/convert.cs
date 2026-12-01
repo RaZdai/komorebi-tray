@@ -825,9 +825,8 @@ namespace KomorebiTray
                     break;
                 }
                 case Phase.Hold:
-                    // The loop closed: a frame of light swells, then the whole menu fades away
-                    pulse = Math.Min(1, pulse + dt / 0.6f);
-                    if (now - phaseAt > 650) { phase = Phase.Done; phaseAt = now; closeMs = 420; BeginClose(); }
+                    // The loop closed: a beat to see it complete, then the whole menu fades away quickly
+                    if (now - phaseAt > 120) { phase = Phase.Done; phaseAt = now; closeMs = 160; BeginClose(); }
                     break;
                 case Phase.Error:
                     if (now - phaseAt > 2600)
@@ -912,7 +911,9 @@ namespace KomorebiTray
             if (closingAt >= 0) all = 1 - Smooth((float)((Now - closingAt) / closeMs));
             Strip(g, ref headStrip, ref headKey, closeHover ? "h" : "-", P(Margin) - P(6), P(34), DrawHeader, all * Smooth((float)((Now - opened) / 260)));
             foreach (var b in DrawOrder()) DrawBox(g, b);
-            Strip(g, ref footStrip, ref footKey, (phase == Phase.Error ? "!" : "") + footer + "\n" + footerSub, FooterTop - P(4), P(36), DrawFooter, all * Smooth((float)((Now - opened - 140) / 300)));
+            // No status line: only a failed conversion says why, until the cards come back
+            if (phase == Phase.Error)
+                Strip(g, ref footStrip, ref footKey, "!" + footer + "\n" + footerSub, FooterTop - P(4), P(36), DrawFooter, all * Smooth((float)((Now - phaseAt) / 200)));
             Push();
         }
 
@@ -1103,13 +1104,21 @@ namespace KomorebiTray
             using (var pen = new Pen(A(Color.FromArgb((int)(205 + 50 * b.Hover), 255, 255, 255), alpha), P(1.2f))) g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
 
             // The tag: a small white label on the frame's top-left corner, dark text
+            // Centred on the glyphs' real ink (MeasureString pads text unevenly), so the label sits exactly in its box
             string tag = (i + 1).ToString("00") + " · " + b.F.Name;
-            var ts2 = g.MeasureString(tag, tagFont);
-            var tagRect = new RectangleF(r.X + P(3), r.Y - P(6), ts2.Width + P(6), P(12));
-            using (var br = new SolidBrush(A(Color.FromArgb(235, 255, 255, 255), alpha))) g.FillRectangle(br, tagRect);
-            using (var br = new SolidBrush(A(Color.FromArgb(230, 16, 16, 18), alpha)))
-            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(tag, tagFont, br, tagRect, sf);
+            using (var path = new GraphicsPath(FillMode.Winding))
+            {
+                path.AddString(tag, Theme.Mono.FontFamily, (int)FontStyle.Bold, P(9), PointF.Empty, StringFormat.GenericTypographic);
+                var ink = path.GetBounds();
+                var tagRect = new RectangleF(r.X + P(3), r.Y - P(6), (float)Math.Round(ink.Width + P(8)), (float)Math.Round(P(12)));
+                using (var br = new SolidBrush(A(Color.FromArgb(235, 255, 255, 255), alpha))) g.FillRectangle(br, tagRect);
+                using (var m = new Matrix())
+                {
+                    m.Translate(tagRect.X + (tagRect.Width - ink.Width) / 2 - ink.X, tagRect.Y + (tagRect.Height - ink.Height) / 2 - ink.Y);
+                    path.Transform(m);
+                }
+                using (var br = new SolidBrush(A(Color.FromArgb(235, 16, 16, 18), alpha))) g.FillPath(br, path);
+            }
         }
 
         void DrawFaded(Graphics g, Bitmap bmp, RectangleF dst, float a)
@@ -1139,17 +1148,8 @@ namespace KomorebiTray
             }
             if (pts.Count < 2) return;
             var arr = pts.ToArray();
-            var head = arr[arr.Length - 1];
-            // The border itself fills up: a soft glow under a solid line as wide as a bold frame, flat ends
-            using (var pen = new Pen(A(Color.FromArgb(40, col), a), P(7)) { StartCap = LineCap.Flat, EndCap = LineCap.Flat, LineJoin = LineJoin.Miter }) g.DrawLines(pen, arr);
-            using (var pen = new Pen(A(col, a), P(2.6f)) { StartCap = LineCap.Square, EndCap = LineCap.Flat, LineJoin = LineJoin.Miter }) g.DrawLines(pen, arr);
-            // When the loop closes: a frame of light that swells and fades
-            if (phase == Phase.Hold && pulse > 0)
-            {
-                float e = Smooth(pulse), grow = P(2) + P(12) * e;
-                using (var pen = new Pen(A(Color.FromArgb((int)(150 * (1 - e)), col), a), P(2.5f)))
-                    g.DrawRectangle(pen, -b.W / 2 - grow / 2, -b.H / 2 - grow / 2, b.W + grow, b.H + grow);
-            }
+            // The border itself fills up: a line exactly as thin as the white frame, laid over it
+            using (var pen = new Pen(A(col, a), P(1.2f)) { StartCap = LineCap.Square, EndCap = LineCap.Flat, LineJoin = LineJoin.Miter }) g.DrawLines(pen, arr);
         }
 
         // ---- hit testing
