@@ -729,21 +729,24 @@ namespace KomorebiTray
             UpdatePhase(now, dt);
 
             double since = now - phaseAt;
+            // After a successful conversion the menu fades out as it is: the other cards stay gone and the
+            // chosen one stays in the centre (nothing springs back during the fade)
+            bool finishing = phase == Phase.Done && closingAt >= 0;
             for (int i = 0; i < boxes.Count; i++)
             {
                 var b = boxes[i];
                 float scale = 1, fade = 1, focus = 0;
-                if (active >= 0 && Busy)
+                if (active >= 0 && (Busy || finishing))
                 {
                     // The others shrink away one after another, nearest first; the chosen card comes forward
                     if (i == active) { scale = FocusScale(b); focus = 1; }
-                    else if (since > b.Delay) { scale = 0; fade = 0; }
+                    else if (since > b.Delay || finishing) { scale = 0; fade = 0; }
                 }
                 else if (dragging) { scale = i == dropBox ? 1.06f : 0.95f; fade = i == dropBox ? 1 : 0.75f; }
                 else if (i == active && (phase == Phase.Done || phase == Phase.Error)) scale = 1.04f;
                 if (!Busy && !dragging && i == hoverBox) scale *= 1.03f;
                 // Coming back after a conversion: staggered too
-                if (!Busy && i != active && b.Scale.X < 0.5f && since < b.Delay) { scale = b.Scale.X; fade = b.Fade; }
+                if (!Busy && !finishing && i != active && b.Scale.X < 0.5f && since < b.Delay) { scale = b.Scale.X; fade = b.Fade; }
                 b.Scale.Step(scale, dt, 230, 20);
                 b.Focus.Step(focus, dt, 120, 17);
                 Ease(ref b.Fade, fade, dt, 9);

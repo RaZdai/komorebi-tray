@@ -6,7 +6,7 @@
 
 <p align="center">
   An Omarchy-inspired companion for the <a href="https://github.com/LGUG2Z/komorebi">komorebi</a> tiling window manager on Windows:<br>
-  built-in hotkeys, a keybind editor, a settings screen, an app launcher and a volume mixer, all in one small tray app.
+  built-in hotkeys, a keybind editor, a settings screen, an app launcher, a volume mixer and an image converter, all in one small tray app.
 </p>
 
 <p align="center">
@@ -38,6 +38,7 @@ komorebi does the tiling. komorebi-tray wraps it in a keyboard-first desktop exp
 | **Changing settings** | Edit `komorebi.json` by hand | **Alt+C**: a settings screen with switches, sliders and colour pickers; changes apply live |
 | **Launching apps** | Start menu | **Alt+Space**: a launcher that searches every installed app, with icons, and keeps no history |
 | **Volume** | Windows' quick settings | **Alt+Shift+T**: a compact mixer for your output and every app playing sound |
+| **Image formats** | A converter app or website | **Alt+X**: drop pictures on a format card and they are converted next to the original, lossless where the format allows |
 | **Turning it off** | `komorebic stop` (hotkeys keep running) | One click on the tray icon stops or starts *everything*: tiling, borders, hotkeys and menus |
 | **Claude desktop** | Its frameless window is left floating | Tiled while you chat or code; tiling pauses while Claude controls the computer, so nothing fights its window |
 | **Crashes** | Windows can be left semi-transparent or untileable | The tray clears leftover transparency and restarts komorebi automatically, and starts it again if it doesn't come up after sign-in |
@@ -79,6 +80,7 @@ Mod key is **Alt** (Windows reserves most Win-key combos). Change any of them wi
 | `Alt + K` | Keybind editor |
 | `Alt + C` | Settings |
 | `Alt + Shift + T` | Volume mixer |
+| `Alt + X` | Image converter |
 | `Alt + W` | Close window |
 | `Alt + T` | Toggle floating |
 | `Alt + F` | Toggle fullscreen (monocle) |
@@ -120,16 +122,21 @@ Every menu shares one look: a dark panel with an accent outline (komorebi-tray's
 
 <img src="docs/screenshots/volume-mixer.png" width="432" alt="Volume mixer">
 
+**Alt+X: image converter.** Floating cards for PNG, JPG, WEBP, AVIF, ICO, GIF, BMP and TIFF. Drag pictures from File Explorer onto a card: the other cards shrink away, the chosen one comes to the centre and shows your picture while its white frame fills up in the accent colour, and the menu fades out when the conversion is done.
+
+<img src="docs/screenshots/converter.png" width="720" alt="Image converter">
+
 ## Using it
 
 - **Tray icon:** white while running, grey while stopped. Left-click stops or starts everything; right-click opens the menu (settings, keybinds, apps, volume mixer, reload config, save diagnostics, quit).
-- **Menus** (Alt+K, Alt+C, Alt+Space, Alt+Shift+T) fade in and out; press their shortcut again, Esc, or click away to close them.
+- **Menus** (Alt+K, Alt+C, Alt+Space, Alt+Shift+T, Alt+X) fade in and out; press their shortcut again, Esc, or click away to close them.
+- **Image converter** (Alt+X, or *Image converter* in the tray menu): drop one or more pictures on a format card. Anything Windows can open is accepted (JPG, PNG, WebP, HEIC/AVIF, JPEG XL, camera RAW, GIF, BMP, TIFF, ICO, ...). The new file is saved **next to the original** with the same name (`name (2).png` if that's taken; *Pictures\Converted* when the folder can't be written). PNG, TIFF, WebP and AVIF are lossless (pixel-identical, colour profile kept); photos are turned upright from their camera rotation; JPG and BMP get a white background where the picture was transparent; ICO holds every size from 16 to 256 px; an animated GIF stays animated as WebP. Alt+C → Image converter sets the JPG quality and lets WebP/AVIF trade lossless for much smaller files. WebP and AVIF are written by the bundled, unmodified [libwebp](https://chromium.googlesource.com/webm/libwebp) and [libavif](https://github.com/AOMediaCodec/libavif) encoders (see `THIRD_PARTY_NOTICES.txt`), which only run while converting.
 - **Volume mixer** (Alt+Shift+T, or *Volume mixer* in the tray menu): opens at the top centre of the monitor your mouse is on (from the menu: under the tray icon). Drag the display, turn the knob (drag around it like a real knob, or scroll over it) to set the volume; the two buttons beside it switch to your next output and mute it. Each app playing sound gets its own slider; click its icon to mute it. Arrow keys adjust, M mutes, Esc or a click away closes it. Alt+C → Volume mixer chooses whether quiet apps are listed. It talks to Windows' audio directly and does nothing while closed.
 - **Keep videos solid** (Alt+C → Transparency, on by default) stops YouTube, Twitch and X from being dimmed when their browser window isn't focused, so a video you're watching on the side stays clear. It goes by the tab in front: a video tab behind another tab in the same window is dimmed like the rest. It covers all of X, not just its videos.
 - **Games and fullscreen video:** while a fullscreen window is in front (no title bar, covering its whole monitor), the tray pauses its shortcuts, so keys like Alt+Enter reach the game instead of opening a terminal. They come back the moment you leave it. Turn this off in Alt+C → Behaviour → *Pause shortcuts in fullscreen*. komorebi itself never tiles, dims or draws over fullscreen windows, and neither it nor the tray hooks your keyboard or mouse, so there's no added input delay.
 - **Match Windows accent** (Alt+C → Borders) gives the focused window's border, and every menu your Windows accent colour, and follows it live when you change it in Settings → Personalization → Colors. Turning it off brings back the colour you had before. On a light accent, text on accent-coloured buttons turns dark so it stays readable.
 - **Alt+C** saves when it closes and makes komorebi reload; **Ctrl+S** applies without closing, and **Ctrl+E** opens the raw `komorebi.json`. Each save keeps the previous file as `komorebi.json.bak`. The tray's own choices (accent, mixer) live in `komorebi-tray.json` next to it.
-- **Command line:** `komorebi-tray.exe --shortcuts | --settings | --apps | --volume | --toggle-pause | --browser | --diagnostics` controls the running tray.
+- **Command line:** `komorebi-tray.exe --shortcuts | --settings | --apps | --volume | --convert | --toggle-pause | --browser | --diagnostics` controls the running tray.
 
 ## Troubleshooting
 
@@ -148,12 +155,13 @@ No SDK or Visual Studio needed: the build uses the C# compiler that ships with W
 .\build.ps1
 ```
 
-This produces `build\komorebi-tray.exe` and the installer `dist\komorebi-tray-setup.exe`, which embeds the tray, the icon and the files in `config\`.
+This produces `build\komorebi-tray.exe` and the installer `dist\komorebi-tray-setup.exe`, which embeds the tray, the icon and the files in `config\`. The first build also downloads the official libwebp 1.6.0 and libavif 1.4.2 Windows releases into `.cache\` (checked against pinned SHA-256 hashes) and embeds their `cwebp`, `gif2webp` and `avifenc` encoders, compressed.
 
 | Path | What |
 |---|---|
 | `src\tray.cs` | The tray: hotkeys, menus, settings screen, launcher, komorebi supervision |
 | `src\mixer.cs` | The volume mixer |
+| `src\convert.cs` | The image converter (engine and menu); `tools\convert-test.ps1` tests it |
 | `installer\Setup.cs` | The installer / uninstaller |
 | `config\` | Default `komorebi.json` and `whkdrc` |
 | `assets\` | Icon (`tools\make-icon.ps1` draws it) |

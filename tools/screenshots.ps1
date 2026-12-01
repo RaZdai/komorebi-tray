@@ -137,6 +137,11 @@ $f.Add_Paint({ param($s, $e) $b = New-Object Drawing.Drawing2D.LinearGradientBru
     $h = [Shot]::Biggest([uint32]$tray.Id); Grab $h 'volume-mixer.png'
     Start-Process $exe -ArgumentList '--volume'; Start-Sleep 0.6
 
+    Write-Host 'image converter'
+    Start-Process $exe -ArgumentList '--convert'; Start-Sleep 1.6   # the cards rise in one after another
+    $h = [Shot]::Biggest([uint32]$tray.Id); Grab $h 'converter.png'
+    Start-Process $exe -ArgumentList '--convert'; Start-Sleep 0.6
+
     $setup = Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\komorebi-tray-setup.exe'
     if (Test-Path $setup) {
         Write-Host 'installer'
