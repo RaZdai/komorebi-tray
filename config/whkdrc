@@ -9,6 +9,7 @@ alt + shift + o           : taskkill /f /im whkd.exe >nul & start "" /b whkd
 alt + shift + p           : komorebic toggle-pause
 alt + k                   : komorebi-tray.exe --shortcuts
 alt + space               : komorebi-tray.exe --apps
+alt + x                   : komorebi-tray.exe --convert
 
 # Window state
 alt + t                   : komorebic toggle-float

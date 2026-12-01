@@ -14,8 +14,8 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("komorebi-tray")]
 [assembly: System.Reflection.AssemblyProduct("komorebi-tray")]
-[assembly: System.Reflection.AssemblyVersion("1.6.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.6.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.7.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.7.0.0")]
 
 namespace KomorebiTray
 {
@@ -652,6 +652,7 @@ namespace KomorebiTray
             Add("Session", "Open default web browser", OpenBrowserCommand);
             Add("Session", "Open komorebi settings", OpenSettingsCommand);
             Add("Session", "Open volume mixer", OpenVolumeCommand);
+            Add("Session", "Open image converter", OpenConvertCommand);
 
             RunApp = new ActionDef { Group = "Other", Label = "Open an app / run a command", Command = "", FreeText = true, Hint = "e.g.  wt   or   firefox   or   explorer" };
             CustomKomorebic = new ActionDef { Group = "Other", Label = "Other komorebic command", Command = "komorebic", FreeText = true, Hint = "e.g.  toggle-tiling" };
@@ -675,6 +676,7 @@ namespace KomorebiTray
         public static string OpenBrowserCommand { get { return OpenEditorCommand.Replace(" --shortcuts", " --browser"); } }
         public static string OpenSettingsCommand { get { return OpenEditorCommand.Replace(" --shortcuts", " --settings"); } }
         public static string OpenVolumeCommand { get { return OpenEditorCommand.Replace(" --shortcuts", " --volume"); } }
+        public static string OpenConvertCommand { get { return OpenEditorCommand.Replace(" --shortcuts", " --convert"); } }
 
         public static ActionDef Match(string cmd, out int option, out string text)
         {
@@ -688,7 +690,8 @@ namespace KomorebiTray
                     || (a.Label == "Search apps (launcher)" && c.Contains("komorebi-tray") && c.Contains("--apps"))
                     || (a.Label == "Open default web browser" && c.Contains("komorebi-tray") && c.Contains("--browser"))
                     || (a.Label == "Open komorebi settings" && c.Contains("komorebi-tray") && c.Contains("--settings"))
-                    || (a.Label == "Open volume mixer" && c.Contains("komorebi-tray") && c.Contains("--volume"))) return a; continue; }
+                    || (a.Label == "Open volume mixer" && c.Contains("komorebi-tray") && c.Contains("--volume"))
+                    || (a.Label == "Open image converter" && c.Contains("komorebi-tray") && c.Contains("--convert"))) return a; continue; }
                 for (int i = 0; i < a.Values.Length; i++)
                     if (string.Equals(c, a.Command + " " + a.Values[i], StringComparison.OrdinalIgnoreCase)) { option = i; return a; }
             }
@@ -2038,7 +2041,7 @@ namespace KomorebiTray
 
     static class SettingCatalog
     {
-        public static readonly string[] Sections = { "Gaps", "Borders", "Transparency", "Animation", "Behaviour", "Volume mixer", "Workspaces" };
+        public static readonly string[] Sections = { "Gaps", "Borders", "Transparency", "Animation", "Behaviour", "Volume mixer", "Image converter", "Workspaces" };
 
         static readonly string[] Easings = {
             "Linear", "EaseInSine", "EaseOutSine", "EaseInOutSine", "EaseInQuad", "EaseOutQuad", "EaseInOutQuad",
@@ -2101,6 +2104,9 @@ namespace KomorebiTray
                 S("Behaviour", "bool", "Pause shortcuts in fullscreen", "Games and fullscreen video keep every key", "tray." + TrayApp.PauseInFullscreenKey, true),
 
                 S("Volume mixer", "bool", "Show quiet apps", "Include apps with an open but silent audio stream", "tray." + MixerFlyout.PrefInactive, true),
+
+                S("Image converter", "bool", "Lossless WebP and AVIF", "Off: much smaller files at high quality", "tray." + ImageConvert.PrefLossless, true),
+                N("Image converter", "JPG quality", "100 keeps the most detail", "tray." + ImageConvert.PrefJpgQuality, 100, 60, 100, 5, ""),
 
             };
 
@@ -3334,7 +3340,7 @@ namespace KomorebiTray
     {
         readonly NotifyIcon tray = new NotifyIcon();
         readonly ContextMenuStrip menu = new ContextMenuStrip();
-        readonly ToolStripItem status, toggle, retile, reload, shortcutsItem, appsItem, settingsItem;
+        readonly ToolStripItem status, toggle, retile, reload, shortcutsItem, appsItem, settingsItem, convertItem;
         readonly Hotkeys hotkeys = new Hotkeys();
         Icon normalIcon, stoppedIcon;
         KeybindEditor editor;
@@ -3343,7 +3349,7 @@ namespace KomorebiTray
         bool stopped, quitting;
         readonly List<DateTime> crashes = new List<DateTime>();
         readonly Control invoker = new Control();
-        EventWaitHandle openSignal, appsSignal, toggleSignal, diagSignal, settingsSignal, volumeSignal;
+        EventWaitHandle openSignal, appsSignal, toggleSignal, diagSignal, settingsSignal, volumeSignal, convertSignal;
 
         public TrayApp(bool openShortcuts, bool openApps)
         {
@@ -3357,6 +3363,7 @@ namespace KomorebiTray
                 diagSignal = Listen(Program.DiagnosticsEvent, SaveDiagnostics);
                 settingsSignal = Listen(Program.SettingsEvent, ToggleSettings);
                 volumeSignal = Listen(Program.VolumeEvent, ToggleVolume);
+                convertSignal = Listen(Program.ConvertEvent, ToggleConvert);
             }
             catch (Exception ex) { Log.Write("signal: " + ex.Message); }
 
@@ -3386,6 +3393,7 @@ namespace KomorebiTray
             appsItem = menu.Items.Add("Apps…", null, (s, e) => ToggleApps());
             // Not tied to komorebi, so it stays usable while tiling is stopped
             menu.Items.Add("Volume mixer", null, (s, e) => MixerFlyout.Toggle(tray, false));   // under the tray icon
+            convertItem = menu.Items.Add("Image converter", null, (s, e) => ToggleConvert());
             menu.Items.Add("Save diagnostics", null, (s, e) => SaveDiagnostics());
             menu.Items.Add("Open config folder", null, (s, e) => Run.Shell("explorer.exe", "\"" + Paths.ConfigDir + "\""));
             menu.Items.Add(new ToolStripSeparator());
@@ -3409,7 +3417,7 @@ namespace KomorebiTray
                 status.Text = stopped ? "komorebi: stopped" : Run.IsRunning("komorebi") ? "komorebi: running" : "komorebi: starting…";
                 toggle.Text = stopped ? "Start everything" : "Stop everything";
                 // Stopped means everything: only Start, Quit and the config folder stay usable
-                retile.Enabled = reload.Enabled = shortcutsItem.Enabled = appsItem.Enabled = settingsItem.Enabled = !stopped;
+                retile.Enabled = reload.Enabled = shortcutsItem.Enabled = appsItem.Enabled = settingsItem.Enabled = convertItem.Enabled = !stopped;
                 toggle.Enabled = editor == null && !busy;
             };
             menu.Closed += (s, e) => { if (editor == null && apps == null && settingsWin == null) Native.Trim(); };
@@ -3526,6 +3534,7 @@ namespace KomorebiTray
                 else if (c.Contains("--browser")) Run.OpenDefaultBrowser();
                 else if (c.Contains("--settings")) ToggleSettings();
                 else if (c.Contains("--volume")) ToggleVolume();
+                else if (c.Contains("--convert")) ToggleConvert();
                 return;
             }
             if (c.Contains("taskkill") && c.Contains("whkd")) { ReloadHotkeys(); return; }   // old "restart whkd" binding
@@ -3537,6 +3546,13 @@ namespace KomorebiTray
         // The volume mixer flyout (mixer.cs), centred under this tray icon
         // From the shortcut (or --volume): top centre of the monitor under the mouse
         void ToggleVolume() { MixerFlyout.Toggle(tray, true); }
+
+        // The image converter (convert.cs), centred on the monitor under the mouse
+        void ToggleConvert()
+        {
+            if (stopped && !ConverterMenu.IsOpen) return;
+            ConverterMenu.Toggle();
+        }
 
         // ---- stop / start everything
 
@@ -3707,6 +3723,7 @@ namespace KomorebiTray
             if (editor != null) editor.Close();
             if (apps != null) apps.Close();
             if (settingsWin != null) settingsWin.Close();   // saves pending changes first
+            ConverterMenu.CloseIfOpen();
             hotkeys.Clear();
             fullscreenPaused = false;
             tray.Icon = StoppedIcon();
@@ -3865,7 +3882,7 @@ namespace KomorebiTray
                 Unwatch();
                 tray.Dispose(); menu.Dispose(); invoker.Dispose();
                 TrayIcons.Release();
-                foreach (var ev in new[] { openSignal, appsSignal, toggleSignal, diagSignal, settingsSignal, volumeSignal }) if (ev != null) ev.Dispose();
+                foreach (var ev in new[] { openSignal, appsSignal, toggleSignal, diagSignal, settingsSignal, volumeSignal, convertSignal }) if (ev != null) ev.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -3879,7 +3896,8 @@ namespace KomorebiTray
         public const string DiagnosticsEvent = @"Local\KomorebiTrayDiagnostics";
         public const string SettingsEvent = @"Local\KomorebiTraySettings";
         public const string VolumeEvent = @"Local\KomorebiTrayVolume";
-        public const string Version = "1.6.1";
+        public const string ConvertEvent = @"Local\KomorebiTrayConvert";
+        public const string Version = "1.7.0";
 
         [STAThread]
         static void Main(string[] args)
@@ -3891,6 +3909,7 @@ namespace KomorebiTray
             bool diagnostics = Array.IndexOf(args, "--diagnostics") >= 0;
             bool openSettings = Array.IndexOf(args, "--settings") >= 0;
             bool openVolume = Array.IndexOf(args, "--volume") >= 0;
+            bool openConvert = Array.IndexOf(args, "--convert") >= 0;
             bool created;
             using (var mutex = new Mutex(true, "KomorebiTrayController", out created))
             {
@@ -3899,7 +3918,7 @@ namespace KomorebiTray
                     // Tray already running: hand the request to it
                     // This process got the keypress, so it may hand foreground rights to the tray
                     // --toggle-pause does the same as the tray's Pause/Resume item (handy for scripts)
-                    string ev = openVolume ? VolumeEvent : openSettings ? SettingsEvent : diagnostics ? DiagnosticsEvent : togglePause ? TogglePauseEvent : openApps ? OpenAppsEvent : openShortcuts ? OpenShortcutsEvent : null;
+                    string ev = openConvert ? ConvertEvent : openVolume ? VolumeEvent : openSettings ? SettingsEvent : diagnostics ? DiagnosticsEvent : togglePause ? TogglePauseEvent : openApps ? OpenAppsEvent : openShortcuts ? OpenShortcutsEvent : null;
                     if (ev != null)
                         try
                         {

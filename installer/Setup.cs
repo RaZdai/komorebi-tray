@@ -23,15 +23,15 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("komorebi-tray setup")]
 [assembly: AssemblyProduct("komorebi-tray")]
-[assembly: AssemblyVersion("1.6.1.0")]
-[assembly: AssemblyFileVersion("1.6.1.0")]
+[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyFileVersion("1.7.0.0")]
 
 namespace KomorebiTraySetup
 {
     static class Product
     {
         public const string Name = "komorebi-tray";
-        public const string Version = "1.6.1";
+        public const string Version = "1.7.0";
         public const string Publisher = "komorebi-tray contributors";
         public const string Url = "https://github.com/LGUG2Z/komorebi";
         public const string ElevatedTask = "komorebi (elevated)";
@@ -219,6 +219,42 @@ namespace KomorebiTraySetup
             catch { }   // Claude just stays untiled; not worth failing the install over
         }
 
+        public static readonly string[] Encoders = { "cwebp.exe", "gif2webp.exe", "avifenc.exe" };
+
+        // Adds "keys : command" after the Alt+Space line, unless those keys are taken or something already
+        // runs `marker`
+        public static void AddBinding(string whkdrc, string keys, string command, string marker)
+        {
+            try
+            {
+                if (!File.Exists(whkdrc)) return;
+                var lines = new List<string>(File.ReadAllLines(whkdrc));
+                int after = -1;
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    string l = lines[i].Trim();
+                    if (l.StartsWith("#") || l.IndexOf(':') < 0) continue;
+                    string k = System.Text.RegularExpressions.Regex.Replace(l.Substring(0, l.IndexOf(':')), @"\s+", " ").Trim().ToLowerInvariant();
+                    if (k == keys || l.Substring(l.IndexOf(':') + 1).Contains(marker)) return;
+                    if (k == "alt + space") after = i;
+                }
+                string line = keys.PadRight(26) + ": " + command;
+                if (after >= 0) lines.Insert(after + 1, line); else lines.Add(line);
+                File.WriteAllText(whkdrc, string.Join("\r\n", lines.ToArray()) + "\r\n", new System.Text.UTF8Encoding(false));
+            }
+            catch { }   // the shortcut can still be added with Alt+K
+        }
+
+        public static void WriteCompressedResource(string name, string path)
+        {
+            using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+            {
+                if (s == null) throw new FileNotFoundException("missing payload: " + name);
+                using (var gz = new System.IO.Compression.GZipStream(s, System.IO.Compression.CompressionMode.Decompress))
+                using (var f = File.Create(path)) gz.CopyTo(f);
+            }
+        }
+
         public static void WriteResource(string name, string path)
         {
             using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
@@ -267,8 +303,13 @@ namespace KomorebiTraySetup
             string icon = Path.Combine(t.TrayDir, "komorebi-tray.ico");
             Sys.WriteResource("komorebi-tray.ico", icon);
             // Left behind by 1.4.0 - 1.5.1, whose battery readout has been removed
-            foreach (string old in new[] { "headsetcontrol.exe", "THIRD_PARTY_NOTICES.txt" })
-                try { File.Delete(Path.Combine(t.TrayDir, old)); } catch { }
+            try { File.Delete(Path.Combine(t.TrayDir, "headsetcontrol.exe")); } catch { }
+            // The image converter's WebP / AVIF encoders (libwebp, libavif), stored compressed in this setup
+            report("Copying the image encoders…", 0.5);
+            string encoders = Path.Combine(t.TrayDir, "encoders");
+            Directory.CreateDirectory(encoders);
+            foreach (string enc in Sys.Encoders) Sys.WriteCompressedResource("enc." + enc + ".gz", Path.Combine(encoders, enc));
+            Sys.WriteResource("THIRD_PARTY_NOTICES.txt", Path.Combine(t.TrayDir, "THIRD_PARTY_NOTICES.txt"));
             string self = Application.ExecutablePath;
             if (!string.Equals(Path.GetFullPath(self), Path.GetFullPath(t.Uninstaller), StringComparison.OrdinalIgnoreCase))
                 File.Copy(self, t.Uninstaller, true);
@@ -287,6 +328,8 @@ namespace KomorebiTraySetup
             Sys.RemoveBinding(t.Whkdrc, "komorebi-tray.exe --batteries");
             // ... and lets komorebi tile Claude desktop's layered window
             Sys.AllowLayeredClaude(Path.Combine(t.ConfigDir, "komorebi.json"));
+            // 1.7.0: Alt+X opens the image converter, when Alt+X is still free
+            Sys.AddBinding(t.Whkdrc, "alt + x", "komorebi-tray.exe --convert", "--convert");
 
             report("Adding shortcuts…", 0.65);
             Directory.CreateDirectory(t.Programs);
@@ -406,6 +449,10 @@ namespace KomorebiTraySetup
             foreach (string f in new[] { t.Exe, t.Exe + ".config", Path.Combine(t.TrayDir, "komorebi-tray.ico"),
                                          Path.Combine(t.TrayDir, "headsetcontrol.exe"), Path.Combine(t.TrayDir, "THIRD_PARTY_NOTICES.txt") })
                 if (File.Exists(f)) File.Delete(f);
+            string encoders = Path.Combine(t.TrayDir, "encoders");
+            foreach (string enc in Sys.Encoders)
+                try { File.Delete(Path.Combine(encoders, enc)); } catch { }
+            try { Directory.Delete(encoders); } catch { }   // only when empty
             Registry.CurrentUser.DeleteSubKeyTree(t.RegKey, false);
 
             if (!t.Test && (Sys.TaskExists(Product.ElevatedTask) || Sys.TaskExists(Product.ElevatedStopTask)))
@@ -644,7 +691,7 @@ namespace KomorebiTraySetup
                 {
                     y += P(26);
                     Label(g, "Alt+K  keybinds     Alt+C  settings     Alt+Space  apps", Theme.Small, Theme.Dim, x, y);
-                    Label(g, "Alt+Shift+T  volume", Theme.Small, Theme.Dim, x, y + P(20));
+                    Label(g, "Alt+Shift+T  volume     Alt+X  convert images", Theme.Small, Theme.Dim, x, y + P(20));
                     Label(g, "Click the tray icon to stop or start everything.", Theme.Small, Theme.Dim, x, y + P(40));
                 }
             }
