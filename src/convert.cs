@@ -415,6 +415,7 @@ namespace KomorebiTray
         const float Gap = 7;                               // between a card's white frame and its glass panel
         const float Drift = 20;                            // how far a card wanders, logical px
         const float CardPad = 22;                          // room around a cached card for its shadow and tag
+        const float ExtPx = 30;                            // the extension's size, the same on every card
 
         enum Phase { Idle, Converting, Hold, Done, Error }
 
@@ -463,7 +464,6 @@ namespace KomorebiTray
 
         readonly float S;
         readonly List<Box> boxes = new List<Box>();
-        readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer();
         readonly Stopwatch clock = Stopwatch.StartNew();
         Rectangle screenRect;
         IntPtr screenDc, memDc, dib, oldObj, bits;
@@ -507,7 +507,6 @@ namespace KomorebiTray
             KeyPreview = true;
             AllowDrop = true;
             using (var g = CreateGraphics()) S = g.DpiX / 96f;
-            tick.Tick += (s, e) => Step();
         }
 
         protected override CreateParams CreateParams
@@ -570,20 +569,18 @@ namespace KomorebiTray
             Native.AllowSetForegroundWindow(-1);
             SetForegroundWindow(Handle);
             Activate();
-            tick.Interval = 15;
-            tick.Start();
+            StartPacer();
         }
 
         void BeginClose()
         {
             if (closingAt >= 0) return;
             closingAt = clock.Elapsed.TotalMilliseconds;
-            tick.Interval = 15;
         }
 
         void Finish()
         {
-            tick.Stop();
+            pacing = false;
             Hide();
             foreach (var b in boxes)
             {
@@ -658,21 +655,18 @@ namespace KomorebiTray
         {
             int w = (int)Math.Ceiling(box.W - 2 * P(Gap)), h = (int)Math.Ceiling(box.H - 2 * P(Gap));
             var b = new Bitmap(Math.Max(1, w), Math.Max(1, h), PixelFormat.Format32bppPArgb);
-            float px = Math.Max(20, Math.Min(Math.Min(box.W / S * 0.19f, box.H / S * 0.30f), 60));
-            using (var big = Mono(px, true))
+            // One size and weight on every card: bold Cascadia Mono, drawn as a path with a thin outline of
+            // its own colour so the strokes are as heavy on a small card as on the large one
             using (var g = Graphics.FromImage(b))
+            using (var path = new GraphicsPath(FillMode.Winding))   // Cascadia's glyphs overlap: alternate fill cuts holes
             using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
             {
-                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.Clear(Color.Transparent);
-                string note = NoteFor(box.F);
-                bool showNote = g.MeasureString(note, noteFont).Width < w - P(14);
-                float lift = showNote ? P(9) : 0;
-                using (var br = new SolidBrush(Color.White))
-                    g.DrawString(box.F.Ext.ToUpperInvariant(), big, br, new RectangleF(0, -lift, w, h), sf);
-                if (showNote)
-                    using (var br = new SolidBrush(Color.FromArgb(150, 255, 255, 255)))
-                        g.DrawString(note, noteFont, br, new RectangleF(0, h / 2f + px * S * 0.42f, w, P(18)), sf);
+                path.AddString(box.F.Ext.ToUpperInvariant(), Theme.Mono.FontFamily, (int)FontStyle.Bold, P(ExtPx), new RectangleF(0, 0, w, h), sf);
+                g.FillPath(Brushes.White, path);
+                using (var pen = new Pen(Color.White, P(0.9f)) { LineJoin = LineJoin.Round }) g.DrawPath(pen, path);
             }
             return b;
         }
@@ -716,7 +710,7 @@ namespace KomorebiTray
         {
             double t = Now;
             float a = Smooth((float)((t - opened - i * 40) / 340));
-            if (closingAt >= 0) a *= 1 - Smooth((float)((t - closingAt) / 180));
+            if (closingAt >= 0) a *= 1 - Smooth((float)((t - closingAt) / closeMs));
             return a;
         }
 
@@ -758,11 +752,37 @@ namespace KomorebiTray
             }
 
             Render();
-            if (closingAt >= 0 && now - closingAt > 190) { Finish(); return; }
-            // 60 fps while something moves fast; 30 fps for the drift
-            bool lively = closingAt >= 0 || now - opened < 800 || dragging || Busy || phase == Phase.Error || since < 900;
-            int want = lively ? 15 : 33;
-            if (tick.Interval != want) tick.Interval = want;
+            if (closingAt >= 0 && now - closingAt > closeMs + 10) { Finish(); return; }
+        }
+
+        // ---- frame pacing: a background thread waits for each display refresh (DwmFlush) and asks for a
+        // frame every ~16.7 ms, so frames land on vsync at a steady 60 fps on 60, 120 or 240 Hz screens
+        // (a WinForms timer ticks at 64 Hz and beats against the refresh rate, which reads as judder)
+
+        Thread pacer;
+        volatile bool pacing, framePending;
+        float closeMs = 180;
+
+        void StartPacer()
+        {
+            pacing = true;
+            pacer = new Thread(() =>
+            {
+                var sw = Stopwatch.StartNew();
+                double last = -100;
+                while (pacing)
+                {
+                    double before = sw.Elapsed.TotalMilliseconds;
+                    if (Native.DwmFlush() != 0 || sw.Elapsed.TotalMilliseconds - before < 1) Thread.Sleep(4);   // no composition: plain sleep
+                    double t = sw.Elapsed.TotalMilliseconds;
+                    if (t - last < 15.5 || framePending) continue;
+                    last = t;
+                    framePending = true;
+                    try { BeginInvoke((MethodInvoker)(() => { framePending = false; if (pacing) Step(); })); }
+                    catch { framePending = false; }
+                }
+            }) { IsBackground = true, Name = "converter frames", Priority = ThreadPriority.AboveNormal };
+            pacer.Start();
         }
 
         // How big the chosen card gets in the centre: about the size of the large card, whatever its shape
@@ -805,9 +825,9 @@ namespace KomorebiTray
                     break;
                 }
                 case Phase.Hold:
+                    // The loop closed: a frame of light swells, then the whole menu fades away
                     pulse = Math.Min(1, pulse + dt / 0.6f);
-                    if (now - phaseAt > 420) Ease(ref accentVis, 0, dt, 6);
-                    if (accentVis <= 0.01f) { accentVis = 0; phase = Phase.Done; phaseAt = now; }
+                    if (now - phaseAt > 650) { phase = Phase.Done; phaseAt = now; closeMs = 420; BeginClose(); }
                     break;
                 case Phase.Error:
                     if (now - phaseAt > 2600)
@@ -889,7 +909,7 @@ namespace KomorebiTray
             g.Clear(Color.FromArgb(1, 0, 0, 0));
 
             float all = 1;
-            if (closingAt >= 0) all = 1 - Smooth((float)((Now - closingAt) / 180));
+            if (closingAt >= 0) all = 1 - Smooth((float)((Now - closingAt) / closeMs));
             Strip(g, ref headStrip, ref headKey, closeHover ? "h" : "-", P(Margin) - P(6), P(34), DrawHeader, all * Smooth((float)((Now - opened) / 260)));
             foreach (var b in DrawOrder()) DrawBox(g, b);
             Strip(g, ref footStrip, ref footKey, (phase == Phase.Error ? "!" : "") + footer + "\n" + footerSub, FooterTop - P(4), P(36), DrawFooter, all * Smooth((float)((Now - opened - 140) / 300)));
@@ -952,16 +972,6 @@ namespace KomorebiTray
 
         void DrawHeader(Graphics g, float a)
         {
-            string title = "IMAGE CONVERTER";
-            float x = P(Margin), y = P(Margin) - P(2);
-            float tw = g.MeasureString(title, headFont).Width;
-            var r = new RectangleF(x, y, tw + P(26), P(26));
-            DrawPill(g, r, a);
-            using (var br = new SolidBrush(A(accent.GetBrightness() < 0.25f ? Color.White : accent, a))) g.FillEllipse(br, r.X + P(11), r.Y + r.Height / 2 - P(3), P(6), P(6));
-            using (var br = new SolidBrush(A(Color.FromArgb(235, 255, 255, 255), a)))
-            using (var sf = new StringFormat { LineAlignment = StringAlignment.Center })
-                g.DrawString(title, headFont, br, new RectangleF(r.X + P(20), r.Y, r.Width, r.Height), sf);
-
             var cr = CloseRect;
             DrawPill(g, cr, a * (closeHover ? 1.25f : 1));
             using (var br = new SolidBrush(A(Color.FromArgb(closeHover ? 240 : 170, 255, 255, 255), a)))
@@ -1005,10 +1015,13 @@ namespace KomorebiTray
             if (rest)
             {
                 if (b.Card == null) b.Card = RenderCard(b);
+                float x = c.X - b.Card.Width / 2f, y = c.Y - b.Card.Height / 2f;
+                // Fully shown: a straight copy on whole pixels (cheap enough for 60 fps); fading: blended
+                if (alpha >= 0.995f) { g.DrawImageUnscaled(b.Card, (int)Math.Round(x), (int)Math.Round(y)); return; }
                 var st = g.Save();
                 g.PixelOffsetMode = PixelOffsetMode.None;
                 g.CompositingQuality = CompositingQuality.HighSpeed;
-                DrawFaded(g, b.Card, new RectangleF(c.X - b.Card.Width / 2f, c.Y - b.Card.Height / 2f, b.Card.Width, b.Card.Height), alpha);
+                DrawFaded(g, b.Card, new RectangleF(x, y, b.Card.Width, b.Card.Height), alpha);
                 g.Restore(st);
                 return;
             }
@@ -1127,15 +1140,9 @@ namespace KomorebiTray
             if (pts.Count < 2) return;
             var arr = pts.ToArray();
             var head = arr[arr.Length - 1];
-            // Glow, then the line itself
-            using (var pen = new Pen(A(Color.FromArgb(34, col), a), P(9)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Miter }) g.DrawLines(pen, arr);
-            using (var pen = new Pen(A(Color.FromArgb(80, col), a), P(4.5f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Miter }) g.DrawLines(pen, arr);
-            using (var pen = new Pen(A(col, a), P(2.2f)) { StartCap = LineCap.Square, EndCap = LineCap.Round, LineJoin = LineJoin.Miter }) g.DrawLines(pen, arr);
-            if (p < 0.999f)
-            {
-                using (var br = new SolidBrush(A(Color.FromArgb(70, col), a))) g.FillEllipse(br, head.X - P(6), head.Y - P(6), P(12), P(12));
-                using (var br = new SolidBrush(A(Color.FromArgb(245, 255, 255, 255), a))) g.FillEllipse(br, head.X - P(2.2f), head.Y - P(2.2f), P(4.4f), P(4.4f));
-            }
+            // The border itself fills up: a soft glow under a solid line as wide as a bold frame, flat ends
+            using (var pen = new Pen(A(Color.FromArgb(40, col), a), P(7)) { StartCap = LineCap.Flat, EndCap = LineCap.Flat, LineJoin = LineJoin.Miter }) g.DrawLines(pen, arr);
+            using (var pen = new Pen(A(col, a), P(2.6f)) { StartCap = LineCap.Square, EndCap = LineCap.Flat, LineJoin = LineJoin.Miter }) g.DrawLines(pen, arr);
             // When the loop closes: a frame of light that swells and fades
             if (phase == Phase.Hold && pulse > 0)
             {
