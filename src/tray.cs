@@ -14,8 +14,8 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("komorebi-tray")]
 [assembly: System.Reflection.AssemblyProduct("komorebi-tray")]
-[assembly: System.Reflection.AssemblyVersion("1.6.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.6.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.6.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.6.1.0")]
 
 namespace KomorebiTray
 {
@@ -3059,8 +3059,12 @@ namespace KomorebiTray
                 int kpid = KomorebiPid();
                 int to;
                 if (kpid == 0 || (handed.TryGetValue(hwnd, out to) && to == kpid)) return;   // komorebi not running, or already has it
-                // Let the focus change settle, then manage it only if it is still the window in front
+                // Let the focus change settle, then manage it only if it is still the window in front.
+                // komorebi silently ignores "manage" for a window that is still being set up (right after
+                // Claude starts), so the handoff only counts once komorebi's state lists the window; until
+                // then it is retried a few times, with growing gaps.
                 if (settle != null) settle.Dispose();
+                int attempt = 0;
                 settle = new System.Windows.Forms.Timer { Interval = 200 };
                 settle.Tick += (s, e) =>
                 {
@@ -3069,9 +3073,16 @@ namespace KomorebiTray
                     int now = KomorebiPid();
                     if (now == 0) return;
                     foreach (var dead in new List<IntPtr>(handed.Keys)) if (!IsWindow(dead)) handed.Remove(dead);
-                    handed[hwnd] = now;
-                    Run.K("manage");
-                    Log.Write("Claude window handed to komorebi");
+                    Run.K("manage", 2000);
+                    if (Manages(hwnd))
+                    {
+                        handed[hwnd] = now;
+                        Log.Write(attempt == 0 ? "Claude window handed to komorebi" : "Claude window handed to komorebi (try " + (attempt + 1) + ")");
+                        return;
+                    }
+                    if (++attempt >= 5) { Log.Write("komorebi didn't take the Claude window; trying again when it comes to the front"); return; }
+                    settle.Interval = 400 * attempt;
+                    settle.Start();
                 };
                 settle.Start();
             }
@@ -3120,6 +3131,9 @@ namespace KomorebiTray
                     if (IsClaudePid(pid)) RecheckSoon();
                 }
                 else if (hwnd == overlay) { overlay = IntPtr.Zero; ExitControl(); }   // hidden or destroyed
+                // komorebi forgets a window that is hidden (Claude closed to the tray) or destroyed, so it is
+                // handed over again the next time it comes to the front
+                else handed.Remove(hwnd);
             }
             catch (Exception ex) { Log.Write("claude control: " + ex.Message); }
         }
@@ -3251,6 +3265,22 @@ namespace KomorebiTray
                 }
             }
             catch { return false; }
+        }
+
+        // Whether komorebi's state lists this window (tiled or floating)
+        static bool Manages(IntPtr h)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(Run.Komorebic, "state") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+                using (var p = Process.Start(psi))
+                {
+                    var outTask = p.StandardOutput.ReadToEndAsync();
+                    if (!p.WaitForExit(3000)) return true;   // no answer: don't keep retrying blind
+                    return System.Text.RegularExpressions.Regex.IsMatch(outTask.Result, "\"hwnd\"\\s*:\\s*" + h.ToInt64() + "\\b");
+                }
+            }
+            catch { return true; }
         }
 
         static bool IsMainClaudeWindow(IntPtr h)
@@ -3849,7 +3879,7 @@ namespace KomorebiTray
         public const string DiagnosticsEvent = @"Local\KomorebiTrayDiagnostics";
         public const string SettingsEvent = @"Local\KomorebiTraySettings";
         public const string VolumeEvent = @"Local\KomorebiTrayVolume";
-        public const string Version = "1.6.0";
+        public const string Version = "1.6.1";
 
         [STAThread]
         static void Main(string[] args)
