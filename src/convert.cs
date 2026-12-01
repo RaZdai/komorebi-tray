@@ -1043,10 +1043,11 @@ namespace KomorebiTray
             var saved = g.Save();
             g.TranslateTransform(c.X, c.Y);
             g.ScaleTransform(sc, sc);
-            DrawCard(g, b, alpha);
+            DrawCard(g, b, alpha, false);
             // Progress: an accent line tracing the white frame clockwise from the top-left corner
             if (i == active && accentVis > 0.005f && phase != Phase.Idle && phase != Phase.Done)
                 DrawProgress(g, b, phase == Phase.Error ? Theme.Danger : accent, prog, accentVis * alpha);
+            DrawTag(g, b, alpha);
             g.Restore(saved);
         }
 
@@ -1070,7 +1071,9 @@ namespace KomorebiTray
         }
 
         // Shadow, white frame, glass panel with its content, and the tag, centred on the origin
-        void DrawCard(Graphics g, Box b, float alpha)
+        void DrawCard(Graphics g, Box b, float alpha) { DrawCard(g, b, alpha, true); }
+
+        void DrawCard(Graphics g, Box b, float alpha, bool withTag)
         {
             int i = b.Index;
             var r = new RectangleF(-b.W / 2, -b.H / 2, b.W, b.H);
@@ -1107,7 +1110,15 @@ namespace KomorebiTray
             // The frame: always white
             using (var pen = new Pen(A(Color.FromArgb((int)(205 + 50 * b.Hover), 255, 255, 255), alpha), P(1.2f))) g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
 
-            // The tag: a small white label on the frame's top-left corner, dark text
+            if (withTag) DrawTag(g, b, alpha);
+        }
+
+        // The tag: a small white label on the frame's top-left corner, dark text; always the top layer of
+        // its card, above the progress line too
+        void DrawTag(Graphics g, Box b, float alpha)
+        {
+            int i = b.Index;
+            var r = new RectangleF(-b.W / 2, -b.H / 2, b.W, b.H);
             // Centred on the glyphs' real ink (MeasureString pads text unevenly), so the label sits exactly in its box
             string tag = (i + 1).ToString("00") + " · " + b.F.Name;
             using (var path = new GraphicsPath(FillMode.Winding))
