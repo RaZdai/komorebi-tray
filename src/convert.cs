@@ -440,7 +440,8 @@ namespace KomorebiTray
             public PointF Home;                        // centre, px
             public Spring Scale = new Spring(1), Focus = new Spring(0);
             public float Fade = 1, Hover, Content, Shake, Delay;
-            public Bitmap Face, Thumb, Card;
+            public Bitmap Face, Thumb;
+            public Bitmap[] Cards = new Bitmap[16];   // the card pre-drawn at each quarter-pixel offset
             public float Seed;
             public PointF[] Loop; public float[] LoopLen;
         }
@@ -586,7 +587,7 @@ namespace KomorebiTray
             {
                 if (b.Face != null) b.Face.Dispose();
                 if (b.Thumb != null) b.Thumb.Dispose();
-                if (b.Card != null) b.Card.Dispose();
+                foreach (var cb in b.Cards) if (cb != null) cb.Dispose();
             }
             boxes.Clear();
             if (headStrip != null) headStrip.Dispose();
@@ -653,7 +654,7 @@ namespace KomorebiTray
         // The extension in big letters, sized to its card, and the note when it fits: drawn once per card
         Bitmap RenderFace(Box box)
         {
-            int w = (int)Math.Ceiling(box.W - 2 * P(Gap)), h = (int)Math.Ceiling(box.H - 2 * P(Gap));
+            int w = (int)Math.Ceiling(box.W), h = (int)Math.Ceiling(box.H);
             var b = new Bitmap(Math.Max(1, w), Math.Max(1, h), PixelFormat.Format32bppPArgb);
             // One size and weight on every card: bold Cascadia Mono, drawn as a path with a thin outline of
             // its own colour so the strokes are as heavy on a small card as on the large one
@@ -695,7 +696,8 @@ namespace KomorebiTray
 
         // ---- animation
 
-        double Now { get { return clock.Elapsed.TotalMilliseconds; } }
+        double frameAt = -1;   // the refresh the current frame is for (set by the pacer)
+        double Now { get { return frameAt >= 0 ? frameAt : clock.Elapsed.TotalMilliseconds; } }
 
         static float Smooth(float t) { t = Math.Max(0, Math.Min(1, t)); return 1 - (float)Math.Pow(1 - t, 3); }
 
@@ -778,7 +780,10 @@ namespace KomorebiTray
                     if (t - last < 15.5 || framePending) continue;
                     last = t;
                     framePending = true;
-                    try { BeginInvoke((MethodInvoker)(() => { framePending = false; if (pacing) Step(); })); }
+                    // Positions are computed for the refresh this frame will be shown on, not for whenever
+                    // the UI thread gets to it, so every step of the drift is the same size
+                    double shownAt = clock.Elapsed.TotalMilliseconds + 16.7;
+                    try { BeginInvoke((MethodInvoker)(() => { framePending = false; if (!pacing) return; frameAt = shownAt; Step(); })); }
                     catch { framePending = false; }
                 }
             }) { IsBackground = true, Name = "converter frames", Priority = ThreadPriority.AboveNormal };
@@ -1015,14 +1020,23 @@ namespace KomorebiTray
                         && !(i == active && phase != Phase.Idle && phase != Phase.Done);
             if (rest)
             {
-                if (b.Card == null) b.Card = RenderCard(b);
-                float x = c.X - b.Card.Width / 2f, y = c.Y - b.Card.Height / 2f;
-                // Fully shown: a straight copy on whole pixels (cheap enough for 60 fps); fading: blended
-                if (alpha >= 0.995f) { g.DrawImageUnscaled(b.Card, (int)Math.Round(x), (int)Math.Round(y)); return; }
+                // Sub-pixel drift without resampling every frame: each card is pre-drawn at quarter-pixel
+                // offsets (made as they are first needed) and the right one is copied onto whole pixels,
+                // so the motion moves in 1/4 px steps instead of jumping a whole pixel at a time
+                float cw = (float)Math.Ceiling(b.W + 2 * P(CardPad)), ch = (float)Math.Ceiling(b.H + 2 * P(CardPad));
+                float x = c.X - cw / 2f, y = c.Y - ch / 2f;
+                int ix = (int)Math.Floor(x), iy = (int)Math.Floor(y);
+                int qx = (int)Math.Round((x - ix) * Phases), qy = (int)Math.Round((y - iy) * Phases);
+                if (qx == Phases) { qx = 0; ix++; }
+                if (qy == Phases) { qy = 0; iy++; }
+                int k = qy * Phases + qx;
+                if (b.Cards[k] == null) b.Cards[k] = RenderCard(b, qx / (float)Phases, qy / (float)Phases);
+                var card = b.Cards[k];
+                if (alpha >= 0.995f) { g.DrawImageUnscaled(card, ix, iy); return; }
                 var st = g.Save();
                 g.PixelOffsetMode = PixelOffsetMode.None;
                 g.CompositingQuality = CompositingQuality.HighSpeed;
-                DrawFaded(g, b.Card, new RectangleF(x, y, b.Card.Width, b.Card.Height), alpha);
+                DrawFaded(g, card, new RectangleF(ix, iy, card.Width, card.Height), alpha);
                 g.Restore(st);
                 return;
             }
@@ -1036,9 +1050,11 @@ namespace KomorebiTray
             g.Restore(saved);
         }
 
-        Bitmap RenderCard(Box b)
+        const int Phases = 4;   // quarter-pixel positions per axis for the cached cards
+
+        Bitmap RenderCard(Box b, float fx, float fy)
         {
-            int w = (int)Math.Ceiling(b.W + 2 * P(CardPad)), h = (int)Math.Ceiling(b.H + 2 * P(CardPad));
+            int w = (int)Math.Ceiling(b.W + 2 * P(CardPad)) + 1, h = (int)Math.Ceiling(b.H + 2 * P(CardPad)) + 1;
             var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(bmp))
             {
@@ -1047,7 +1063,7 @@ namespace KomorebiTray
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.InterpolationMode = InterpolationMode.Bilinear;
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                g.TranslateTransform(w / 2f, h / 2f);
+                g.TranslateTransform((float)Math.Ceiling(b.W + 2 * P(CardPad)) / 2f + fx, (float)Math.Ceiling(b.H + 2 * P(CardPad)) / 2f + fy);
                 DrawCard(g, b, 1);
             }
             return bmp;
@@ -1058,46 +1074,34 @@ namespace KomorebiTray
         {
             int i = b.Index;
             var r = new RectangleF(-b.W / 2, -b.H / 2, b.W, b.H);
-            var panel = RectangleF.Inflate(r, -P(Gap), -P(Gap));
 
             // A soft shadow under the whole card: it floats above the desktop
             using (var br = new SolidBrush(A(Color.FromArgb(26, 0, 0, 0), alpha))) g.FillRectangle(br, r.X - P(2), r.Y + P(6), r.Width + P(4), r.Height + P(4));
             using (var br = new SolidBrush(A(Color.FromArgb(18, 0, 0, 0), alpha))) g.FillRectangle(br, r.X - P(6), r.Y + P(4), r.Width + P(12), r.Height + P(12));
 
-            // The gap between frame and panel is faint glass; the panel is darker smoked glass
-            using (var br = new SolidBrush(A(Color.FromArgb((int)(40 + 20 * b.Hover), 20, 20, 23), alpha))) g.FillRectangle(br, r);
-            using (var br = new SolidBrush(A(Color.FromArgb((int)(150 + 30 * b.Hover), 14, 14, 17), alpha))) g.FillRectangle(br, panel);
-            using (var lg = new LinearGradientBrush(new RectangleF(panel.X, panel.Y - 1, panel.Width, panel.Height * 0.5f + 2), A(Color.FromArgb((int)(22 + 14 * b.Hover), 255, 255, 255), alpha), Color.FromArgb(0, 255, 255, 255), 90f))
-                g.FillRectangle(lg, panel.X, panel.Y, panel.Width, panel.Height * 0.5f);
+            // Smoked glass right up to the frame, a little lighter at the top
+            using (var br = new SolidBrush(A(Color.FromArgb((int)(150 + 30 * b.Hover), 14, 14, 17), alpha))) g.FillRectangle(br, r);
+            using (var lg = new LinearGradientBrush(new RectangleF(r.X, r.Y - 1, r.Width, r.Height * 0.5f + 2), A(Color.FromArgb((int)(22 + 14 * b.Hover), 255, 255, 255), alpha), Color.FromArgb(0, 255, 255, 255), 90f))
+                g.FillRectangle(lg, r.X, r.Y, r.Width, r.Height * 0.5f);
 
             // Content: the extension, or the picture once one is dropped here
             float content = Smooth(b.Content);
             if (content < 0.999f && b.Face != null)
             {
                 float fs = 1 + 0.06f * content;
-                var fr = new RectangleF(panel.X + panel.Width / 2 - panel.Width * fs / 2, panel.Y + panel.Height / 2 - panel.Height * fs / 2, panel.Width * fs, panel.Height * fs);
+                var fr = new RectangleF(-r.Width * fs / 2, -r.Height * fs / 2, r.Width * fs, r.Height * fs);
                 DrawFaded(g, b.Face, fr, alpha * (1 - content));
             }
             if (content > 0.001f && b.Thumb != null)
             {
-                bool caption = i == active && (phase == Phase.Done || phase == Phase.Hold);
-                var inner = RectangleF.Inflate(panel, -P(4), -P(4));
-                if (caption) inner.Height -= P(18);
-                float k = Math.Min(inner.Width / b.Thumb.Width, inner.Height / b.Thumb.Height);
+                // The picture covers the whole card up to the frame: scaled to fill, the overflow cropped
+                float k = Math.Max(r.Width / b.Thumb.Width, r.Height / b.Thumb.Height) * (1.05f - 0.05f * content);
                 float tw = b.Thumb.Width * k, th = b.Thumb.Height * k;
-                float ts = 1.05f - 0.05f * content;
-                var tr = new RectangleF(inner.X + (inner.Width - tw * ts) / 2, inner.Y + (inner.Height - th * ts) / 2, tw * ts, th * ts);
+                var tr = new RectangleF(-tw / 2, -th / 2, tw, th);
                 var st = g.Save();
-                g.SetClip(panel, CombineMode.Intersect);
+                g.SetClip(r, CombineMode.Intersect);
                 DrawFaded(g, b.Thumb, tr, alpha * content);
                 g.Restore(st);
-                if (caption && job != null && job.Outputs.Count > 0)
-                {
-                    string cap = job.Outputs.Count == 1 ? Path.GetFileName(job.Outputs[0]) : job.Outputs.Count + " pictures";
-                    using (var br = new SolidBrush(A(Color.FromArgb(225, 255, 255, 255), alpha * content)))
-                    using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                        g.DrawString(cap, capFont, br, new RectangleF(panel.X + P(6), panel.Bottom - P(20), panel.Width - P(12), P(18)), sf);
-                }
             }
 
             // The frame: always white
