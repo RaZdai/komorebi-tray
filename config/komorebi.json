@@ -16,6 +16,11 @@
       "kind": "Exe",
       "id": "(?i)^komorebi-tray(-setup)?\\.exe$",
       "matching_strategy": "Regex"
+    },
+    {
+      "kind": "Title",
+      "id": "(?i)^picture[- ]in[- ]picture$",
+      "matching_strategy": "Regex"
     }
   ],
   "transparency_ignore_rules": [

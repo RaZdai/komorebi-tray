@@ -23,15 +23,15 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("komorebi-tray setup")]
 [assembly: AssemblyProduct("komorebi-tray")]
-[assembly: AssemblyVersion("1.7.0.0")]
-[assembly: AssemblyFileVersion("1.7.0.0")]
+[assembly: AssemblyVersion("1.7.1.0")]
+[assembly: AssemblyFileVersion("1.7.1.0")]
 
 namespace KomorebiTraySetup
 {
     static class Product
     {
         public const string Name = "komorebi-tray";
-        public const string Version = "1.7.0";
+        public const string Version = "1.7.1";
         public const string Publisher = "komorebi-tray contributors";
         public const string Url = "https://github.com/LGUG2Z/komorebi";
         public const string ElevatedTask = "komorebi (elevated)";
@@ -221,6 +221,46 @@ namespace KomorebiTraySetup
 
         public static readonly string[] Encoders = { "cwebp.exe", "gif2webp.exe", "avifenc.exe" };
 
+        // 1.7.1: browser picture-in-picture windows float (as with Alt+T). Added to the start of an existing
+        // floating_applications list (or as a new list) exactly once: a hidden marker file next to the config
+        // records that, so a user who turns it off in Alt+C → Behaviour → Float picture-in-picture keeps it off
+        // through later updates.
+        public const string PipId = "(?i)^picture[- ]in[- ]picture$";
+
+        public static void FloatPictureInPicture(string json)
+        {
+            try
+            {
+                if (!File.Exists(json)) return;
+                string marker = Path.Combine(Path.GetDirectoryName(json), ".komorebi-tray-pip-rule");
+                if (File.Exists(marker)) return;
+                string s = File.ReadAllText(json);
+                string nl = s.Contains("\r\n") ? "\r\n" : "\n";
+                string rule = "    {" + nl + "      \"kind\": \"Title\"," + nl + "      \"id\": \"" + PipId.Replace("\\", "\\\\") + "\"," + nl
+                            + "      \"matching_strategy\": \"Regex\"" + nl + "    }";
+                if (s.IndexOf("picture[- ]in[- ]picture", StringComparison.Ordinal) < 0)
+                {
+                    var m = System.Text.RegularExpressions.Regex.Match(s, "\"floating_applications\"\\s*:\\s*\\[");
+                    if (m.Success)
+                    {
+                        int at = m.Index + m.Length;
+                        bool empty = System.Text.RegularExpressions.Regex.IsMatch(s.Substring(at), "^\\s*\\]");
+                        s = s.Insert(at, nl + rule + (empty ? "" : ","));
+                    }
+                    else
+                    {
+                        int brace = s.IndexOf('{');
+                        if (brace < 0 || s.IndexOf('"', brace) < 0) return;
+                        s = s.Insert(brace + 1, nl + "  \"floating_applications\": [" + nl + rule + nl + "  ],");
+                    }
+                    File.WriteAllText(json, s, new System.Text.UTF8Encoding(false));
+                }
+                File.WriteAllText(marker, "added by komorebi-tray 1.7.1\r\n");
+                try { File.SetAttributes(marker, FileAttributes.Hidden); } catch { }
+            }
+            catch { }   // PiP windows just stay tiled; the switch in Alt+C still works
+        }
+
         // Adds "keys : command" after the Alt+Space line, unless those keys are taken or something already
         // runs `marker`
         public static void AddBinding(string whkdrc, string keys, string command, string marker)
@@ -328,6 +368,8 @@ namespace KomorebiTraySetup
             Sys.RemoveBinding(t.Whkdrc, "komorebi-tray.exe --batteries");
             // ... and lets komorebi tile Claude desktop's layered window
             Sys.AllowLayeredClaude(Path.Combine(t.ConfigDir, "komorebi.json"));
+            // ... floats browser picture-in-picture windows (once; Alt+C can turn it off for good)
+            Sys.FloatPictureInPicture(Path.Combine(t.ConfigDir, "komorebi.json"));
             // 1.7.0: Alt+X opens the image converter, when Alt+X is still free
             Sys.AddBinding(t.Whkdrc, "alt + x", "komorebi-tray.exe --convert", "--convert");
 

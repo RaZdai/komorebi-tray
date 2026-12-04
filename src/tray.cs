@@ -14,8 +14,8 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("komorebi-tray")]
 [assembly: System.Reflection.AssemblyProduct("komorebi-tray")]
-[assembly: System.Reflection.AssemblyVersion("1.7.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.7.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.7.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.7.1.0")]
 
 namespace KomorebiTray
 {
@@ -2028,6 +2028,32 @@ namespace KomorebiTray
         }
     }
 
+    // A browser's picture-in-picture video window ("Picture in picture" in Chromium browsers, "Picture-in-Picture"
+    // in Firefox) floats instead of being tiled: the same state as Alt+T, set by a floating_applications rule
+    static class PipRule
+    {
+        public const string Id = @"(?i)^picture[- ]in[- ]picture$";
+        const string ListPath = "floating_applications";
+
+        static bool IsRule(object o) { return Json.Get(o, "kind") as string == "Title" && Json.Get(o, "id") as string == Id; }
+
+        public static bool Has(Dictionary<string, object> cfg)
+        {
+            var rules = Json.Get(cfg, ListPath) as System.Collections.IList;
+            if (rules != null) foreach (object r in rules) if (IsRule(r)) return true;
+            return false;
+        }
+
+        public static void Set(Dictionary<string, object> cfg, bool on)
+        {
+            var list = new List<object>();
+            var rules = Json.Get(cfg, ListPath) as System.Collections.IList;
+            if (rules != null) foreach (object r in rules) if (!IsRule(r)) list.Add(r);
+            if (on) list.Add(new Dictionary<string, object> { { "kind", "Title" }, { "id", Id }, { "matching_strategy", "Regex" } });
+            Json.Set(cfg, ListPath, list.ToArray());
+        }
+    }
+
     class Setting
     {
         public string Group, Label, Description, Path, Kind;   // Kind: bool | int | enum | color
@@ -2102,6 +2128,7 @@ namespace KomorebiTray
                 E("Behaviour", "Across monitors", "When a window moves onto another monitor", "cross_monitor_move_behaviour", "Swap", new[] { "Swap", "Insert", "NoOp" }),
                 N("Behaviour", "Resize step", "How much one resize shortcut changes a window", "resize_delta", 50, 10, 300, 10, " px"),
                 S("Behaviour", "bool", "Pause shortcuts in fullscreen", "Games and fullscreen video keep every key", "tray." + TrayApp.PauseInFullscreenKey, true),
+                S("Behaviour", "bool", "Float picture-in-picture", "Browser PiP videos float, as with Alt+T", "rule.pip", false),
 
                 S("Volume mixer", "bool", "Show quiet apps", "Include apps with an open but silent audio stream", "tray." + MixerFlyout.PrefInactive, true),
 
@@ -2207,6 +2234,7 @@ namespace KomorebiTray
         object Raw(string path)
         {
             if (path == "rule.videos") return VideoRule.Has(cfg);
+            if (path == "rule.pip") return PipRule.Has(cfg);
             if (!path.StartsWith("tray.")) return Json.Get(cfg, path);
             object v;
             return prefs.TryGetValue(path.Substring(5), out v) ? v : null;
@@ -2249,6 +2277,7 @@ namespace KomorebiTray
         {
             if (Equals(Value(s), value)) return;
             if (s.Path == "rule.videos") VideoRule.Set(cfg, Convert.ToBoolean(value));
+            else if (s.Path == "rule.pip") PipRule.Set(cfg, Convert.ToBoolean(value));
             else if (s.Path.StartsWith("tray.")) { prefs[s.Path.Substring(5)] = value; changedPrefs.Add(s.Path.Substring(5)); }
             if (s.Path == "tray." + AccentBorder.FollowKey)
             {
@@ -2257,7 +2286,7 @@ namespace KomorebiTray
                 Native.LauncherChrome(this, Theme.Accent);
                 Invalidate(true);
             }
-            else if (!s.Path.StartsWith("tray.")) Json.Set(cfg, s.Path, value);
+            else if (!s.Path.StartsWith("tray.") && !s.Path.StartsWith("rule.")) Json.Set(cfg, s.Path, value);   // rule.* edit rule lists, set above
             changed = true;
             UpdateHint();
             view.Invalidate();
@@ -3897,7 +3926,7 @@ namespace KomorebiTray
         public const string SettingsEvent = @"Local\KomorebiTraySettings";
         public const string VolumeEvent = @"Local\KomorebiTrayVolume";
         public const string ConvertEvent = @"Local\KomorebiTrayConvert";
-        public const string Version = "1.7.0";
+        public const string Version = "1.7.1";
 
         [STAThread]
         static void Main(string[] args)
